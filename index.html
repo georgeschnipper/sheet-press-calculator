@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sheet Press — Product Cost Calculator</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:#F9F6ED;color:#1a1a1a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+    input,select,textarea,button{font-family:inherit}
+    input[type=range]{accent-color:#1880E1;width:100%}
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const{useState,useEffect}=React;
+
+/* ── CHANGE THIS PASSWORD ───────────────────────────────── */
+const APP_PASSWORD="press2024";
+/* ────────────────────────────────────────────────────────── */
+
+const CURRENCIES={EUR:"€",USD:"$",GBP:"£"};
+const PLASTIC_TYPES=["HDPE","PP","PS","LDPE","PET","Mixed","Other"];
+const calcWt=mm=>Math.round(41*41*(mm/10)*1.1);
+const SLABS={"3mm":{g:600,min:20},"5mm":{g:930,min:30},"8mm":{g:1280,min:35},"10mm":{g:1550,min:35},"16mm":{g:calcWt(16),min:40},"20mm":{g:calcWt(20),min:42}};
+const BASE_MAT={tops:"Bottle tops",bottles:"Bottles",mixed:"Mixed (tops + bottles)",micro:"Microplastic (CNC shavings)"};
+const TASKS=[{id:"sorting",label:"Sorting",note:"colour & type"},{id:"washing",label:"Washing",note:"load & unload"},{id:"shredding",label:"Shredding",note:"bottle tops / bottles"},{id:"pressing",label:"Heat press",note:"per slab"},{id:"cnc",label:"CNC cutting",note:"per run"},{id:"design",label:"Design",note:"per run"},{id:"finishing",label:"Finishing",note:"per unit"},{id:"packaging",label:"Packaging",note:"per unit"}];
+const DEF_TIERS=[{qty:5,margin:70},{qty:10,margin:50},{qty:50,margin:46},{qty:100,margin:42},{qty:200,margin:38},{qty:300,margin:34},{qty:500,margin:30},{qty:1000,margin:26},{qty:2000,margin:22},{qty:3000,margin:18},{qty:5000,margin:14},{qty:10000,margin:10}];
+const LEAD=[1,2,3,5,7,7,7,7,7,7,7,7];
+
+const INIT_S={workers:[{id:1,name:"",rate:9},{id:2,name:"",rate:9}],taskAssignments:{sorting:[1],washing:[1],shredding:[1],pressing:[1],cnc:[1],design:[1],finishing:[1],packaging:[1]},currency:"EUR",units:"metric",elecRate:0.20,waterRate:1.50,washWaterL:15,washElecKwh:0.17,washTimeMin:5,washKgPerCycle:6,shredderKwh:1.5,pressKwh:3.0,cncKwh:1.5,sortKgH:2.5,shredTopsKgH:6,shredBotKgH:3,customMaterials:[]};
+const mkComp=()=>({id:Date.now()+Math.random(),thickness:"5mm",plasticType:"HDPE",matType:"tops",matSource:"self_collected",purchasedCostPerKg:2,collectionTimeMinPerKg:0,collectionTripCost:0,mixRatio:50,qty:1,customMm:10,customMin:35});
+const mkItem=()=>({id:Date.now()+Math.random(),name:"",cost:0});
+const INIT_P={name:"",slabComponents:[mkComp()],prodPerRun:1,cncMin:60,designMin:30,finishMinPerUnit:5,packMinPerUnit:0,packCostRetail:0,packCostWholesale:0,retailMargin:90,wholesaleTiers:DEF_TIERS,extraComponents:[],expendables:[]};
+
+// helpers
+const sym=S=>CURRENCIES[S.currency||"EUR"];
+const fmt=(n,S)=>`${sym(S)}${Number(n).toFixed(2)}`;
+const wL=S=>S.units==="imperial"?"lb":"kg";
+const rL=S=>S.units==="imperial"?"lb/hr":"kg/hr";
+const vL=S=>S.units==="imperial"?"gal":"L";
+const getMats=S=>{const c={};(S.customMaterials||[]).forEach(m=>{c[`cm_${m.id}`]=m.name;});return{...BASE_MAT,...c};};
+const slabLbl=c=>c.thickness==="custom"?`${c.customMm||"?"}mm`:c.thickness;
+const resolveSpec=c=>{if(c.thickness==="custom"){const mm=Math.max(1,c.customMm||10);return{g:calcWt(mm),min:c.customMin||35};}return SLABS[c.thickness]||SLABS["5mm"];};
+
+// calculations
+function tRate(id,S){const ids=(S.taskAssignments||{})[id]||[];return ids.reduce((s,wid)=>{const w=(S.workers||[]).find(w=>w.id===wid);return s+(w?w.rate:0);},0)||9;}
+
+function pipe(S,comp){
+  const{matType,matSource,purchasedCostPerKg,collectionTimeMinPerKg,collectionTripCost,mixRatio}=comp;
+  if(matSource==="purchased")return{sortC:0,washC:0,shredC:0,collC:0,total:purchasedCostPerKg||0,isPurchased:true};
+  const hS=tRate("sorting",S),hW=tRate("washing",S),hR=tRate("shredding",S);
+  const sortC=hS/S.sortKgH;
+  const washC=((S.washTimeMin/60)*hW+S.washElecKwh*S.elecRate+(S.washWaterL/1000)*S.waterRate)/S.washKgPerCycle;
+  let shredC=0;
+  if(matType==="micro"){shredC=0;}
+  else if(matType==="mixed"){const tR=(mixRatio||50)/100,bR=1-tR;const cT=hR/S.shredTopsKgH+(S.shredderKwh/S.shredTopsKgH)*S.elecRate;const cB=hR/S.shredBotKgH+(S.shredderKwh/S.shredBotKgH)*S.elecRate;shredC=tR*cT+bR*cB;}
+  else if(matType==="bottles"){shredC=hR/S.shredBotKgH+(S.shredderKwh/S.shredBotKgH)*S.elecRate;}
+  else if(matType.startsWith("cm_")){const cm=(S.customMaterials||[]).find(m=>`cm_${m.id}`===matType);const rt=cm?cm.rateKgH:S.shredTopsKgH;shredC=hR/rt+(S.shredderKwh/rt)*S.elecRate;}
+  else{shredC=hR/S.shredTopsKgH+(S.shredderKwh/S.shredTopsKgH)*S.elecRate;}
+  const collC=((collectionTimeMinPerKg||0)/60)*hS+(collectionTripCost||0);
+  return{sortC,washC,shredC,collC,total:sortC+washC+shredC+collC,isPurchased:false};
+}
+
+function calcSlab(S,comp){const spec=resolveSpec(comp);const p=pipe(S,comp);const hP=tRate("pressing",S);const matC=(spec.g/1000)*p.total;const pressL=(spec.min/60)*hP;const pressE=(spec.min/60)*S.pressKwh*S.elecRate;return{matC,pressL,pressE,total:matC+pressL+pressE,pipe:p,spec};}
+
+function calcProd(S,p){
+  const hC=tRate("cnc",S),hD=tRate("design",S),hF=tRate("finishing",S),hK=tRate("packaging",S);
+  const n=Math.max(1,p.prodPerRun);
+  const comps=(p.slabComponents||[]).map(c=>{const sc=calcSlab(S,c);const tot=sc.total*(c.qty||1);return{...c,sc,totalForRun:tot,costPerUnit:tot/n};});
+  const slabTotal=comps.reduce((s,c)=>s+c.costPerUnit,0);
+  const cncU=((p.cncMin/60)*(hC+S.cncKwh*S.elecRate))/n;
+  const designU=((p.designMin/60)*hD)/n;
+  const finishC=(p.finishMinPerUnit/60)*hF;
+  const packL=(p.packMinPerUnit/60)*hK;
+  const extraC=(p.extraComponents||[]).reduce((s,e)=>s+(e.cost||0),0);
+  const expendC=(p.expendables||[]).reduce((s,e)=>s+(e.cost||0),0);
+  const baseR=slabTotal+cncU+designU+finishC+packL+(p.packCostRetail||0)+extraC+expendC;
+  const baseW=slabTotal+cncU+designU+finishC+packL+(p.packCostWholesale||0)+extraC+expendC;
+  const tiers=(p.wholesaleTiers||DEF_TIERS).map(t=>({...t,price:baseW*(1+t.margin/100)}));
+  return{comps,slabTotal,cncU,designU,finishC,packL,extraC,expendC,n,baseR,baseW,retailPrice:baseR*(1+(p.retailMargin||90)/100),wholesaleTiers:tiers};
+}
+
+// ── Password Gate ──────────────────────────────────────────
+function PasswordGate({onUnlock}){
+  const[pw,setPw]=useState("");const[err,setErr]=useState(false);
+  useEffect(()=>{if(localStorage.getItem("spc_auth")==="1")onUnlock();},[]);
+  function submit(e){e.preventDefault();if(pw===APP_PASSWORD){localStorage.setItem("spc_auth","1");onUnlock();}else{setErr(true);setPw("");}}
+  return(
+    <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"#F9F6ED"}}>
+      <div style={{background:"white",padding:40,borderRadius:12,maxWidth:360,width:"90%",textAlign:"center",boxShadow:"0 4px 24px rgba(0,0,0,0.08)"}}>
+        <div style={{fontSize:22,fontWeight:700,color:"#1880E1",marginBottom:4}}>Sheet Press</div>
+        <div style={{fontSize:12,color:"#a09080",fontStyle:"italic",marginBottom:32}}>Product Cost Calculator</div>
+        <form onSubmit={submit}>
+          <input type="password" value={pw} onChange={e=>{setPw(e.target.value);setErr(false);}} placeholder="Enter access code" autoFocus
+            style={{width:"100%",padding:"10px 14px",border:`1px solid ${err?"#e44":"#d8d0c4"}`,borderRadius:8,fontSize:14,marginBottom:8,background:"#F9F6ED",outline:"none",boxSizing:"border-box"}}/>
+          {err&&<div style={{color:"#e44",fontSize:12,marginBottom:8}}>Incorrect access code.</div>}
+          <button type="submit" style={{width:"100%",padding:"11px",background:"#1880E1",color:"white",border:"none",borderRadius:8,fontSize:14,fontWeight:600,cursor:"pointer"}}>Enter</button>
+        </form>
+        <div style={{fontSize:11,color:"#c0b0a0",marginTop:16}}>Your data is saved privately in your browser.</div>
+      </div>
+    </div>
+  );
+}
+
+// ── UI Primitives ──────────────────────────────────────────
+const pBtn={padding:"8px 16px",background:"#1880E1",color:"white",border:"none",borderRadius:6,cursor:"pointer",fontSize:13,fontWeight:600};
+const gBtn={padding:"7px 12px",background:"white",color:"#5a4f42",border:"1px solid #d8d0c4",borderRadius:6,cursor:"pointer",fontSize:13};
+const selSt={width:"100%",padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:12,background:"white"};
+const inpSt={width:"100%",padding:"6px 10px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,background:"white"};
+
+function NI({label,value,onChange,step=0.01,min=0,unit="",note}){
+  return(
+    <div style={{marginBottom:10}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+        <label style={{fontSize:13,color:"#5a4f42",flex:1,marginRight:8}}>{label}</label>
+        <div style={{display:"flex",alignItems:"center",gap:6}}>
+          <input type="number" value={value} step={step} min={min} onChange={e=>onChange(parseFloat(e.target.value)||0)}
+            style={{width:80,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+          {unit&&<span style={{fontSize:11,color:"#a09080",minWidth:36}}>{unit}</span>}
+        </div>
+      </div>
+      {note&&<div style={{fontSize:11,color:"#b0a090",marginTop:3}}>{note}</div>}
+    </div>
+  );
+}
+
+function Sec({title,note,children}){
+  return(
+    <div style={{marginBottom:24}}>
+      <div style={{fontSize:10,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:1.2,marginBottom:note?2:10}}>{title}</div>
+      {note&&<div style={{fontSize:11,color:"#b0a090",marginBottom:8}}>{note}</div>}
+      {children}
+    </div>
+  );
+}
+
+function CRow({label,value,bold,sub,S}){
+  return(
+    <div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",borderBottom:"1px solid #ede5d8",
+      fontSize:sub?12:13,fontWeight:bold?600:400,color:bold?"#1a1a1a":sub?"#7a6a5a":"#5a4f42",paddingLeft:sub?12:0}}>
+      <span>{label}</span><span style={{color:bold?"#1880E1":"inherit"}}>{fmt(value,S)}</span>
+    </div>
+  );
+}
+
+// ── Workers + Task Assignments ─────────────────────────────
+function WorkersSection({S,onChange}){
+  const ws=S.workers||[],ta=S.taskAssignments||{};
+  const upd=(i,u)=>onChange({...S,workers:ws.map((w,j)=>j===i?u:w)});
+  const rem=i=>{const rid=ws[i].id;const nw=ws.filter((_,j)=>j!==i);const na={};Object.entries(ta).forEach(([k,ids])=>{na[k]=ids.filter(id=>id!==rid);});onChange({...S,workers:nw,taskAssignments:na});};
+  const add=()=>onChange({...S,workers:[...ws,{id:Date.now(),name:"",rate:9}]});
+  const toggle=(tid,wid)=>{const cur=ta[tid]||[];const next=cur.includes(wid)?cur.filter(id=>id!==wid):[...cur,wid];onChange({...S,taskAssignments:{...ta,[tid]:next}});};
+  return(
+    <>
+      <Sec title="Workers">
+        {ws.map((w,i)=>(
+          <div key={w.id} style={{display:"flex",gap:8,alignItems:"center",marginBottom:8}}>
+            <input value={w.name} onChange={e=>upd(i,{...w,name:e.target.value})} placeholder={`Worker ${i+1} name`} style={inpSt}/>
+            <div style={{display:"flex",alignItems:"center",gap:4}}>
+              <input type="number" value={w.rate} min={0} step={0.5} onChange={e=>upd(i,{...w,rate:parseFloat(e.target.value)||0})}
+                style={{width:60,padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+              <span style={{fontSize:11,color:"#a09080"}}>{sym(S)}/hr</span>
+            </div>
+            {ws.length>1&&<button onClick={()=>rem(i)} style={{background:"none",border:"none",color:"#c0b0a0",cursor:"pointer",fontSize:18,lineHeight:1,padding:"0 2px"}}>✕</button>}
+          </div>
+        ))}
+        <button onClick={add} style={{width:"100%",padding:"7px",border:"1px dashed #d8d0c4",background:"white",borderRadius:6,cursor:"pointer",fontSize:12,color:"#a09080",marginTop:2}}>+ Add worker</button>
+      </Sec>
+      <Sec title="Task Assignments" note="Tap names to assign workers. Multiple workers = combined rate.">
+        {TASKS.map(task=>{
+          const asgn=ta[task.id]||[];
+          const rate=asgn.reduce((s,wid)=>{const w=ws.find(w=>w.id===wid);return s+(w?w.rate:0);},0);
+          return(
+            <div key={task.id} style={{marginBottom:10,padding:"10px 12px",border:"1px solid #e8dfd0",borderRadius:8,background:"white"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+                <div><span style={{fontSize:13,fontWeight:600}}>{task.label}</span><span style={{fontSize:11,color:"#b0a090",marginLeft:6}}>{task.note}</span></div>
+                <span style={{fontSize:12,fontWeight:700,color:rate===0?"#e44":"#1880E1"}}>{rate===0?"unassigned":fmt(rate,S)+"/hr"}</span>
+              </div>
+              <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                {ws.map(w=>{const on=asgn.includes(w.id);return(
+                  <button key={w.id} onClick={()=>toggle(task.id,w.id)}
+                    style={{padding:"4px 10px",borderRadius:20,border:`1px solid ${on?"#1880E1":"#d8d0c4"}`,background:on?"#1880E1":"white",color:on?"white":"#5a4f42",fontSize:12,cursor:"pointer",fontWeight:on?600:400,transition:"all 0.15s"}}>
+                    {w.name||`Worker ${ws.indexOf(w)+1}`}{on&&<span style={{marginLeft:4,fontSize:10,opacity:0.7}}>{sym(S)}{w.rate}/hr</span>}
+                  </button>
+                );})}
+              </div>
+            </div>
+          );
+        })}
+      </Sec>
+    </>
+  );
+}
+
+// ── Custom Materials ───────────────────────────────────────
+function CustomMats({S,onChange}){
+  const mats=S.customMaterials||[];
+  const add=()=>onChange({...S,customMaterials:[...mats,{id:Date.now(),name:"",rateKgH:4}]});
+  const upd=(i,u)=>onChange({...S,customMaterials:mats.map((m,j)=>j===i?u:m)});
+  const rem=i=>onChange({...S,customMaterials:mats.filter((_,j)=>j!==i)});
+  return(
+    <Sec title="Custom Shredding Materials" note="Add your plastic types with shred rates — they appear in the slab material dropdown.">
+      {mats.map((m,i)=>(
+        <div key={m.id} style={{display:"flex",gap:8,alignItems:"center",marginBottom:8}}>
+          <input value={m.name} onChange={e=>upd(i,{...m,name:e.target.value})} placeholder="e.g. PET bottles" style={{...inpSt,flex:1}}/>
+          <input type="number" value={m.rateKgH} min={0.1} step={0.5} onChange={e=>upd(i,{...m,rateKgH:parseFloat(e.target.value)||1})}
+            style={{width:60,padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+          <span style={{fontSize:11,color:"#a09080"}}>{rL(S)}</span>
+          <button onClick={()=>rem(i)} style={{background:"none",border:"none",color:"#c0b0a0",cursor:"pointer",fontSize:16,padding:"0 2px"}}>✕</button>
+        </div>
+      ))}
+      <button onClick={add} style={{width:"100%",padding:"7px",border:"1px dashed #d8d0c4",background:"white",borderRadius:6,cursor:"pointer",fontSize:12,color:"#a09080",marginTop:2}}>+ Add material type</button>
+    </Sec>
+  );
+}
+
+// ── Slab Component Row ─────────────────────────────────────
+function CompRow({comp,onChange,onRemove,canRemove,index,S}){
+  const set=(k,v)=>onChange({...comp,[k]:v});
+  const mats=getMats(S);
+  return(
+    <div style={{border:"1px solid #e8dfd0",borderRadius:8,padding:"10px 12px",marginBottom:8,background:"white"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+        <span style={{fontSize:11,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:0.8}}>Slab {index+1}</span>
+        {canRemove&&<button onClick={onRemove} style={{background:"none",border:"none",color:"#c0b0a0",cursor:"pointer",fontSize:16,lineHeight:1}}>✕</button>}
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}>
+        <div>
+          <div style={{fontSize:10,color:"#a09080",textTransform:"uppercase",letterSpacing:0.7,marginBottom:3}}>Thickness</div>
+          <select value={comp.thickness} onChange={e=>set("thickness",e.target.value)} style={selSt}>
+            {Object.entries(SLABS).map(([t,v])=><option key={t} value={t}>{t} — {v.g}g, {v.min}min</option>)}
+            <option value="custom">Custom…</option>
+          </select>
+        </div>
+        <div>
+          <div style={{fontSize:10,color:"#a09080",textTransform:"uppercase",letterSpacing:0.7,marginBottom:3}}>Plastic Type</div>
+          <select value={comp.plasticType||"HDPE"} onChange={e=>set("plasticType",e.target.value)} style={selSt}>
+            {PLASTIC_TYPES.map(t=><option key={t} value={t}>{t}</option>)}
+          </select>
+        </div>
+      </div>
+      {comp.thickness==="custom"&&(
+        <div style={{background:"#eef2ff",border:"1px solid #c0ccff",borderRadius:7,padding:"10px 12px",marginBottom:8}}>
+          <div style={{fontSize:11,fontWeight:600,color:"#334",marginBottom:8}}>Custom thickness</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:6}}>
+            <div>
+              <div style={{fontSize:10,color:"#a09080",textTransform:"uppercase",letterSpacing:0.7,marginBottom:3}}>mm</div>
+              <input type="number" value={comp.customMm||10} min={1} step={1} onChange={e=>set("customMm",parseFloat(e.target.value)||10)}
+                style={{width:"100%",padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+            </div>
+            <div>
+              <div style={{fontSize:10,color:"#a09080",textTransform:"uppercase",letterSpacing:0.7,marginBottom:3}}>Melt time (min)</div>
+              <input type="number" value={comp.customMin||35} min={1} step={1} onChange={e=>set("customMin",parseFloat(e.target.value)||35)}
+                style={{width:"100%",padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+            </div>
+          </div>
+          <div style={{fontSize:11,color:"#557",background:"white",padding:"5px 10px",borderRadius:5}}>Weight: <strong>{calcWt(comp.customMm||10)}g</strong></div>
+        </div>
+      )}
+      <div style={{marginBottom:8}}>
+        <div style={{fontSize:10,color:"#a09080",textTransform:"uppercase",letterSpacing:0.7,marginBottom:3}}>Material Source</div>
+        <select value={comp.matSource||"self_collected"} onChange={e=>set("matSource",e.target.value)} style={selSt}>
+          <option value="self_collected">Self-collected (street / beach / public)</option>
+          <option value="container">Container collection (own bins)</option>
+          <option value="purchased">Purchased flakes / pellets</option>
+        </select>
+      </div>
+      {comp.matSource==="purchased"&&(
+        <div style={{background:"#f0faf2",border:"1px solid #b8dfc4",borderRadius:7,padding:"10px 12px",marginBottom:8}}>
+          <div style={{fontSize:11,color:"#2a6a3a",marginBottom:8}}>💰 Skips sorting, washing & shredding</div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+            <label style={{fontSize:12,color:"#5a4f42"}}>Cost per {wL(S)}</label>
+            <div style={{display:"flex",alignItems:"center",gap:4}}>
+              <input type="number" value={comp.purchasedCostPerKg||2} min={0} step={0.1} onChange={e=>set("purchasedCostPerKg",parseFloat(e.target.value)||0)}
+                style={{width:70,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+              <span style={{fontSize:11,color:"#a09080"}}>{sym(S)}/{wL(S)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+      {(comp.matSource==="self_collected"||comp.matSource==="container")&&(
+        <div style={{background:"#fafaf5",border:"1px solid #e8dfd0",borderRadius:7,padding:"10px 12px",marginBottom:8}}>
+          <div style={{fontSize:11,color:"#7a6a5a",marginBottom:8}}>Optional: collection time & transport</div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
+            <label style={{fontSize:12,color:"#5a4f42"}}>Collection time (per {wL(S)})</label>
+            <div style={{display:"flex",alignItems:"center",gap:4}}>
+              <input type="number" value={comp.collectionTimeMinPerKg||0} min={0} step={0.5} onChange={e=>set("collectionTimeMinPerKg",parseFloat(e.target.value)||0)}
+                style={{width:70,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+              <span style={{fontSize:11,color:"#a09080"}}>min</span>
+            </div>
+          </div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+            <label style={{fontSize:12,color:"#5a4f42"}}>Transport cost (per trip)</label>
+            <div style={{display:"flex",alignItems:"center",gap:4}}>
+              <input type="number" value={comp.collectionTripCost||0} min={0} step={0.5} onChange={e=>set("collectionTripCost",parseFloat(e.target.value)||0)}
+                style={{width:70,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+              <span style={{fontSize:11,color:"#a09080"}}>{sym(S)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+      {comp.matSource!=="purchased"&&(
+        <div style={{marginBottom:8}}>
+          <div style={{fontSize:10,color:"#a09080",textTransform:"uppercase",letterSpacing:0.7,marginBottom:3}}>Material type</div>
+          <select value={comp.matType||"tops"} onChange={e=>set("matType",e.target.value)} style={selSt}>
+            {Object.entries(mats).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+          </select>
+        </div>
+      )}
+      {comp.matType==="mixed"&&comp.matSource!=="purchased"&&(
+        <div style={{background:"#f5f0e8",borderRadius:6,padding:"8px 10px",marginBottom:8}}>
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:"#5a4f42",marginBottom:4}}>
+            <span>Tops: <strong>{comp.mixRatio||50}%</strong></span><span>Bottles: <strong>{100-(comp.mixRatio||50)}%</strong></span>
+          </div>
+          <input type="range" min={0} max={100} step={5} value={comp.mixRatio||50} onChange={e=>set("mixRatio",parseInt(e.target.value))}/>
+        </div>
+      )}
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+        <div>
+          <label style={{fontSize:12,color:"#5a4f42"}}>Slabs melted per run</label>
+          <div style={{fontSize:11,color:"#b0a090",marginTop:2}}>e.g. 2 for stool legs</div>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:6}}>
+          <input type="number" value={comp.qty||1} min={1} step={1} onChange={e=>set("qty",Math.max(1,parseInt(e.target.value)||1))}
+            style={{width:64,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+          <span style={{fontSize:11,color:"#a09080",minWidth:34}}>slab{(comp.qty||1)>1?"s":""}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Cost Item List ─────────────────────────────────────────
+function ItemList({items,onChange,ph,lbl,S}){
+  const upd=(i,u)=>onChange(items.map((x,j)=>j===i?u:x));
+  const rem=i=>onChange(items.filter((_,j)=>j!==i));
+  return(
+    <div>
+      {items.map((it,i)=>(
+        <div key={it.id} style={{display:"flex",gap:6,alignItems:"center",marginBottom:6}}>
+          <input value={it.name} onChange={e=>upd(i,{...it,name:e.target.value})} placeholder={ph}
+            style={{flex:1,padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:12,background:"white"}}/>
+          <span style={{fontSize:12,color:"#a09080"}}>{sym(S)}</span>
+          <input type="number" value={it.cost} min={0} step={0.01} onChange={e=>upd(i,{...it,cost:parseFloat(e.target.value)||0})}
+            style={{width:70,padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:12,textAlign:"right",background:"white"}}/>
+          <button onClick={()=>rem(i)} style={{background:"none",border:"none",color:"#c0b0a0",cursor:"pointer",fontSize:16,padding:"0 2px"}}>✕</button>
+        </div>
+      ))}
+      <button onClick={()=>onChange([...items,mkItem()])}
+        style={{width:"100%",padding:"7px",border:"1px dashed #d8d0c4",background:"white",borderRadius:6,cursor:"pointer",fontSize:12,color:"#a09080",marginTop:2}}>
+        {lbl}
+      </button>
+    </div>
+  );
+}
+
+// ── Wholesale Tiers ────────────────────────────────────────
+function WSTiers({tiers,baseW,onChange,S}){
+  const upd=(i,k,v)=>{const u=[...tiers];u[i]={...u[i],[k]:k==="margin"?Math.max(0,parseFloat(v)||0):Math.max(1,parseInt(v)||1)};onChange(u);};
+  const addT=()=>onChange([...tiers,{qty:(tiers[tiers.length-1]?.qty||1000)*2,margin:5}]);
+  const remT=i=>{if(tiers.length>1)onChange(tiers.filter((_,j)=>j!==i));};
+  return(
+    <div style={{border:"1px solid #e8dfd0",borderRadius:8,overflow:"hidden"}}>
+      <div style={{display:"grid",gridTemplateColumns:"100px 36px 90px 100px 28px",background:"#F9F6ED",padding:"7px 10px",gap:6}}>
+        {["Min qty","","Margin","Per unit",""].map((h,i)=><span key={i} style={{fontSize:10,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:0.7}}>{h}</span>)}
+      </div>
+      {tiers.map((t,i)=>{
+        const price=baseW*(1+t.margin/100);
+        const prev=i>0?tiers[i-1]:null;
+        const disc=prev&&prev.margin>0?Math.round((1-t.margin/prev.margin)*100):null;
+        return(
+          <div key={i} style={{display:"grid",gridTemplateColumns:"100px 36px 90px 100px 28px",padding:"6px 10px",gap:6,alignItems:"center",borderBottom:i<tiers.length-1?"1px solid #ede5d8":"none",background:i%2===0?"white":"#fafaf5"}}>
+            <div style={{display:"flex",alignItems:"center",gap:3}}>
+              <input type="number" value={t.qty} min={1} step={1} onChange={e=>upd(i,"qty",e.target.value)}
+                style={{width:62,padding:"3px 6px",border:"1px solid #d8d0c4",borderRadius:4,fontSize:12,textAlign:"right",background:"white"}}/>
+              <span style={{fontSize:11,color:"#a09080"}}>+</span>
+            </div>
+            <div>{disc>0&&<span style={{fontSize:10,color:"#2a7a3a",background:"#e8f5ea",padding:"1px 4px",borderRadius:8}}>−{disc}%</span>}</div>
+            <div style={{display:"flex",alignItems:"center",gap:3}}>
+              <input type="number" value={t.margin} min={0} max={999} step={1} onChange={e=>upd(i,"margin",e.target.value)}
+                style={{width:44,padding:"3px 6px",border:"1px solid #d8d0c4",borderRadius:4,fontSize:12,textAlign:"right",background:"white"}}/>
+              <span style={{fontSize:11,color:"#a09080"}}>%</span>
+            </div>
+            <div style={{textAlign:"right",fontSize:13,fontWeight:600,color:"#1880E1"}}>{fmt(price,S)}</div>
+            <button onClick={()=>remT(i)} style={{background:"none",border:"none",color:"#d0c0b0",cursor:"pointer",fontSize:13,padding:0}}>✕</button>
+          </div>
+        );
+      })}
+      <div style={{padding:"6px 10px",background:"#fafaf5"}}>
+        <button onClick={addT} style={{width:"100%",padding:"5px",border:"1px dashed #d8d0c4",background:"white",borderRadius:5,cursor:"pointer",fontSize:12,color:"#a09080"}}>+ Add tier</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Export Modal ───────────────────────────────────────────
+function ExportModal({product,calc,S,onClose}){
+  const[copied,setCopied]=useState(false);
+  const[note,setNote]=useState("All prices are exclusive of tax. Prices exclude shipping and any import fees or duties. Prices may vary based on design complexity. Contact us for a quote.");
+  const lines=[`${product.name||"Product"} — Wholesale Price List`,"",...calc.wholesaleTiers.map((t,i)=>{const days=(LEAD[i]||7)===1?"1 day":`${LEAD[i]||7} days`;return`${t.qty}+ (Lead time from ${days}; price per single piece) = ${fmt(t.price,S)}`;}),"",note];
+  const text=lines.join("\n");
+  const copy=()=>navigator.clipboard.writeText(text).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000);});
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",zIndex:1000,display:"flex",alignItems:"flex-end",justifyContent:"center"}} onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+      <div style={{background:"white",borderRadius:"16px 16px 0 0",padding:24,width:"100%",maxWidth:500,boxSizing:"border-box",maxHeight:"85vh",overflowY:"auto"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div style={{fontSize:14,fontWeight:700}}>Client Price List</div>
+          <button onClick={onClose} style={{background:"none",border:"none",fontSize:20,color:"#a09080",cursor:"pointer"}}>✕</button>
+        </div>
+        <div style={{marginBottom:12}}>
+          <div style={{fontSize:10,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:1,marginBottom:4}}>Note for client (editable)</div>
+          <textarea value={note} onChange={e=>setNote(e.target.value)} rows={3}
+            style={{width:"100%",padding:"8px 10px",border:"1px solid #d8d0c4",borderRadius:6,fontSize:12,resize:"vertical",background:"#F9F6ED",boxSizing:"border-box"}}/>
+        </div>
+        <div style={{fontSize:11,color:"#a09080",marginBottom:10}}>Margins are hidden.</div>
+        <textarea readOnly value={text} onClick={e=>e.target.select()}
+          style={{width:"100%",height:260,fontFamily:"'Courier New',monospace",fontSize:12,border:"1px solid #d8d0c4",borderRadius:8,padding:12,boxSizing:"border-box",resize:"none",background:"#fafaf5",lineHeight:1.8}}/>
+        <button onClick={copy} style={{marginTop:12,width:"100%",padding:12,borderRadius:8,border:"none",background:copied?"#2a7a3a":"#1880E1",color:"white",fontSize:14,fontWeight:600,cursor:"pointer",transition:"background 0.2s"}}>
+          {copied?"✓ Copied!":"Copy to clipboard"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Product Form ───────────────────────────────────────────
+function ProductForm({p,S,onSave,onCancel}){
+  const[f,setF]=useState(()=>({...INIT_P,...p,slabComponents:(p.slabComponents||[mkComp()]).map(c=>({...mkComp(),...c})),wholesaleTiers:p.wholesaleTiers||DEF_TIERS,extraComponents:p.extraComponents||[],expendables:p.expendables||[]}));
+  const[detail,setDetail]=useState(false);
+  const set=(k,v)=>setF(x=>({...x,[k]:v}));
+  const c=calcProd(S,f);
+  const totSlabs=f.slabComponents.reduce((s,c)=>s+(c.qty||1),0);
+  const updComp=(i,u)=>setF(x=>({...x,slabComponents:x.slabComponents.map((c,j)=>j===i?u:c)}));
+  const remComp=i=>setF(x=>({...x,slabComponents:x.slabComponents.filter((_,j)=>j!==i)}));
+  const mats=getMats(S);
+  return(
+    <div>
+      <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:20}}>
+        <button onClick={onCancel} style={gBtn}>← Back</button>
+        <div style={{flex:1,fontSize:16,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name||"New Product"}</div>
+        <button onClick={()=>onSave(f)} style={pBtn}>Save</button>
+      </div>
+      <Sec title="Name">
+        <input value={f.name} onChange={e=>set("name",e.target.value)} placeholder="e.g. Stool, Keychain, Coaster"
+          style={{width:"100%",padding:"8px 10px",border:"1px solid #d8d0c4",borderRadius:6,fontSize:14,boxSizing:"border-box",background:"white"}}/>
+      </Sec>
+      <Sec title="Production Run" note="Total units per run, and total time for run-level steps.">
+        <NI label="Products per run" value={f.prodPerRun} onChange={v=>set("prodPerRun",Math.max(1,Math.round(v)))} step={1} unit="units" note="e.g. 169 keychains from one slab → enter 169, not 1"/>
+        <NI label="CNC cut time — whole run" value={f.cncMin} onChange={v=>set("cncMin",v)} step={1} unit="min"/>
+        <NI label="Design time — whole run" value={f.designMin} onChange={v=>set("designMin",v)} step={5} unit="min"/>
+      </Sec>
+      <Sec title="Slab Components" note={`Cost split across all ${f.prodPerRun} unit${f.prodPerRun>1?"s":""} in this run.`}>
+        {f.slabComponents.map((comp,i)=>(
+          <CompRow key={comp.id} comp={comp} index={i} S={S} onChange={u=>updComp(i,u)} onRemove={()=>remComp(i)} canRemove={f.slabComponents.length>1}/>
+        ))}
+        <button onClick={()=>setF(x=>({...x,slabComponents:[...x.slabComponents,mkComp()]}))}
+          style={{width:"100%",padding:"8px",border:"1px dashed #d8d0c4",background:"white",borderRadius:7,cursor:"pointer",fontSize:13,color:"#a09080",marginBottom:10}}>
+          + Add another slab type
+        </button>
+        <div style={{fontSize:12,color:"#a09080",background:"#F9F6ED",padding:"8px 12px",borderRadius:6}}>
+          {totSlabs} slab{totSlabs>1?"s":""} per run{f.slabComponents.length>1&&<span style={{marginLeft:4}}>({f.slabComponents.map(c=>`${c.qty}×${slabLbl(c)}`).join(" + ")})</span>}
+          {" "}→ split across {f.prodPerRun} unit{f.prodPerRun>1?"s":""}
+        </div>
+      </Sec>
+      <Sec title="Per Unit">
+        <NI label="Finishing time" value={f.finishMinPerUnit} onChange={v=>set("finishMinPerUnit",v)} step={0.5} unit="min"/>
+        <NI label="Packaging time" value={f.packMinPerUnit} onChange={v=>set("packMinPerUnit",v)} step={0.5} unit="min"/>
+        <NI label="Packaging cost — retail" value={f.packCostRetail} onChange={v=>set("packCostRetail",v)} step={0.05} unit={sym(S)}/>
+        <NI label="Packaging cost — wholesale" value={f.packCostWholesale} onChange={v=>set("packCostWholesale",v)} step={0.05} unit={sym(S)}/>
+      </Sec>
+      <Sec title="Extra Components — per unit" note="Fixed-cost parts: cables, rings, clock hands, etc.">
+        <ItemList items={f.extraComponents} onChange={v=>set("extraComponents",v)} ph="e.g. keychain ring" lbl="+ Add component" S={S}/>
+      </Sec>
+      <Sec title="Expendables — per unit" note="Consumables: drill bits, glue, screws, etc.">
+        <ItemList items={f.expendables} onChange={v=>set("expendables",v)} ph="e.g. glue, drill bit wear" lbl="+ Add expendable" S={S}/>
+      </Sec>
+      <div style={{background:"white",border:"1px solid #e8dfd0",borderRadius:10,padding:16,marginBottom:24}}>
+        <div style={{fontSize:10,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:1.2,marginBottom:12}}>Cost Breakdown — Per Unit</div>
+        {c.comps.map((comp,i)=>(
+          <CRow key={comp.id} S={S} label={`Slab ${i+1}: ${comp.qty}× ${slabLbl(comp)} ${comp.plasticType||""} (${mats[comp.matType]||comp.matType})`} value={comp.costPerUnit}/>
+        ))}
+        {c.comps.length>1&&<CRow label="Total plastic" value={c.slabTotal} bold S={S}/>}
+        <CRow label="CNC (labour + elec)" value={c.cncU} S={S}/>
+        <CRow label="Design" value={c.designU} S={S}/>
+        <CRow label="Finishing" value={c.finishC} S={S}/>
+        {(c.packL>0||f.packCostRetail>0)&&<CRow label="Packaging" value={c.packL+(f.packCostRetail||0)} S={S}/>}
+        {f.extraComponents.filter(e=>e.name||e.cost>0).map(e=><CRow key={e.id} label={`+ ${e.name||"component"}`} value={e.cost} S={S}/>)}
+        {f.expendables.filter(e=>e.name||e.cost>0).map(e=><CRow key={e.id} label={`+ ${e.name||"expendable"}`} value={e.cost} S={S}/>)}
+        <div style={{marginTop:16}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+            <label style={{fontSize:13,color:"#5a4f42"}}>Retail margin</label>
+            <span style={{fontSize:16,fontWeight:700,color:"#1880E1"}}>{f.retailMargin}%</span>
+          </div>
+          <input type="range" min={0} max={300} step={5} value={f.retailMargin} onChange={e=>set("retailMargin",parseInt(e.target.value))} style={{marginBottom:4}}/>
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:"#b0a090",marginBottom:12}}>
+            <span>0%</span><span>100%</span><span>200%</span><span>300%</span>
+          </div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 14px",borderRadius:8,background:"#1880E1",color:"white"}}>
+            <div>
+              <div style={{fontSize:13,fontWeight:600}}>Retail price</div>
+              <div style={{fontSize:11,opacity:0.7,marginTop:2}}>cost {fmt(c.baseR,S)} + {f.retailMargin}%</div>
+            </div>
+            <div style={{fontSize:22,fontWeight:700}}>{fmt(c.retailPrice,S)}</div>
+          </div>
+        </div>
+        <button onClick={()=>setDetail(d=>!d)} style={{marginTop:14,background:"none",border:"none",fontSize:12,color:"#b0a090",cursor:"pointer",padding:0,textDecoration:"underline"}}>
+          {detail?"▲ Hide":"▼ Show"} full slab detail
+        </button>
+        {detail&&(
+          <div style={{marginTop:10,padding:12,background:"#F9F6ED",borderRadius:8}}>
+            {c.comps.map((comp,i)=>(
+              <div key={comp.id} style={{marginBottom:i<c.comps.length-1?14:0}}>
+                <div style={{fontSize:12,fontWeight:700,marginBottom:6,color:"#5a4f42"}}>Slab {i+1}: {comp.qty}× {slabLbl(comp)} — {comp.plasticType||"plastic"}</div>
+                {comp.sc.pipe.isPurchased
+                  ?<div style={{fontSize:12,color:"#1880E1",marginBottom:4}}>💰 Purchased at {sym(S)}{comp.purchasedCostPerKg||0}/{wL(S)} — pipeline skipped</div>
+                  :<>
+                    <CRow label="Sorting (per kg)" value={comp.sc.pipe.sortC} sub S={S}/>
+                    <CRow label="Washing (per kg)" value={comp.sc.pipe.washC} sub S={S}/>
+                    {comp.sc.pipe.shredC>0&&<CRow label="Shredding (per kg)" value={comp.sc.pipe.shredC} sub S={S}/>}
+                    {(comp.sc.pipe.collC||0)>0&&<CRow label="Collection" value={comp.sc.pipe.collC} sub S={S}/>}
+                    <CRow label="Pipeline total / kg" value={comp.sc.pipe.total} bold sub S={S}/>
+                  </>
+                }
+                <CRow label={`Material (${comp.sc.spec.g}g)`} value={comp.sc.matC} sub S={S}/>
+                <CRow label="Press labour" value={comp.sc.pressL} sub S={S}/>
+                <CRow label="Press electricity" value={comp.sc.pressE} sub S={S}/>
+                <CRow label={`Total × ${comp.qty} (run)`} value={comp.totalForRun} bold S={S}/>
+                <CRow label={`÷ ${f.prodPerRun} = per unit`} value={comp.costPerUnit} bold S={S}/>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <Sec title="Wholesale Tiers" note="Edit quantity thresholds and margins freely.">
+        <WSTiers tiers={f.wholesaleTiers} baseW={c.baseW} onChange={t=>set("wholesaleTiers",t)} S={S}/>
+        <button onClick={()=>set("wholesaleTiers",DEF_TIERS)} style={{marginTop:10,background:"none",border:"none",fontSize:12,color:"#b0a090",cursor:"pointer",padding:0,textDecoration:"underline"}}>Reset to defaults</button>
+      </Sec>
+    </div>
+  );
+}
+
+// ── Main App ───────────────────────────────────────────────
+function App(){
+  const[auth,setAuth]=useState(false);
+  const[tab,setTab]=useState("settings");
+  const[S,setS]=useState(INIT_S);
+  const[prods,setProds]=useState([]);
+  const[edit,setEdit]=useState(null);
+  const[expo,setExpo]=useState(null);
+  const[loaded,setLoaded]=useState(false);
+
+  useEffect(()=>{
+    try{const s=localStorage.getItem("spc:s");if(s)setS(x=>({...INIT_S,...x,...JSON.parse(s)}));}catch(e){}
+    try{const p=localStorage.getItem("spc:p");if(p)setProds(JSON.parse(p));}catch(e){}
+    setLoaded(true);
+  },[]);
+  useEffect(()=>{if(loaded)try{localStorage.setItem("spc:s",JSON.stringify(S));}catch(e){}},[S,loaded]);
+  useEffect(()=>{if(loaded)try{localStorage.setItem("spc:p",JSON.stringify(prods));}catch(e){}},[prods,loaded]);
+
+  function saveProd(saved){const w={...saved,id:saved.id||Date.now()};setProds(ps=>{const i=ps.findIndex(x=>x.id===w.id);return i>=0?ps.map((x,j)=>j===i?w:x):[...ps,w];});setEdit(null);}
+
+  function exportData(){const blob=new Blob([JSON.stringify({settings:S,products:prods},null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="sheet-press-data.json";a.click();URL.revokeObjectURL(url);}
+
+  function importData(e){const file=e.target.files[0];if(!file)return;const r=new FileReader();r.onload=ev=>{try{const d=JSON.parse(ev.target.result);if(d.settings)setS(x=>({...INIT_S,...x,...d.settings}));if(d.products)setProds(d.products);alert("Imported successfully!");}catch{alert("Invalid file.");}};r.readAsText(file);e.target.value="";}
+
+  if(!auth)return <PasswordGate onUnlock={()=>setAuth(true)}/>;
+
+  return(
+    <div style={{maxWidth:500,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",padding:"20px 16px 60px",color:"#1a1a1a",background:"#F9F6ED",minHeight:"100vh"}}>
+      <div style={{marginBottom:22}}>
+        <div style={{fontSize:19,fontWeight:700,letterSpacing:-0.5,lineHeight:1.2,color:"#1880E1"}}>Sheet Press</div>
+        <div style={{fontSize:11,color:"#a09080",marginTop:3,fontStyle:"italic"}}>Product Cost Calculator</div>
+      </div>
+      <div style={{display:"flex",borderBottom:"2px solid #e8dfd0",marginBottom:24}}>
+        {[["settings","⚙ Settings"],["products","🪣 Products"]].map(([id,lbl])=>(
+          <button key={id} onClick={()=>{setTab(id);setEdit(null);}}
+            style={{padding:"8px 20px",border:"none",background:"none",cursor:"pointer",fontSize:13,fontWeight:tab===id?600:400,color:tab===id?"#1880E1":"#a09080",borderBottom:`2px solid ${tab===id?"#1880E1":"transparent"}`,marginBottom:-2}}>
+            {lbl}
+          </button>
+        ))}
+      </div>
+      {tab==="settings"&&(
+        <div>
+          <WorkersSection S={S} onChange={setS}/>
+          <Sec title="Currency & Units">
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+              <div>
+                <div style={{fontSize:10,color:"#a09080",textTransform:"uppercase",letterSpacing:0.8,marginBottom:3}}>Currency</div>
+                <select value={S.currency||"EUR"} onChange={e=>setS(s=>({...s,currency:e.target.value}))}
+                  style={{width:"100%",padding:"7px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,background:"white"}}>
+                  <option value="EUR">€ Euro (EUR)</option>
+                  <option value="USD">$ US Dollar (USD)</option>
+                  <option value="GBP">£ British Pound (GBP)</option>
+                </select>
+              </div>
+              <div>
+                <div style={{fontSize:10,color:"#a09080",textTransform:"uppercase",letterSpacing:0.8,marginBottom:3}}>Units</div>
+                <select value={S.units||"metric"} onChange={e=>setS(s=>({...s,units:e.target.value}))}
+                  style={{width:"100%",padding:"7px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,background:"white"}}>
+                  <option value="metric">Metric (kg, L, mm)</option>
+                  <option value="imperial">Imperial (lb, gal, in)</option>
+                </select>
+              </div>
+            </div>
+            <div style={{fontSize:11,color:"#b0a090",background:"white",padding:"8px 10px",borderRadius:6,border:"1px solid #e8dfd0"}}>ℹ️ Unit system changes labels only. Enter values in your chosen system.</div>
+          </Sec>
+          <Sec title="Electricity"><NI label="Rate" value={S.elecRate} onChange={v=>setS(s=>({...s,elecRate:v}))} step={0.001} unit={`${sym(S)}/kWh`}/></Sec>
+          <Sec title="Water"><NI label="Rate" value={S.waterRate} onChange={v=>setS(s=>({...s,waterRate:v}))} step={0.01} unit={`${sym(S)}/m³`}/></Sec>
+          <Sec title="Washing Machine (per cycle)">
+            <NI label="Water" value={S.washWaterL} onChange={v=>setS(s=>({...s,washWaterL:v}))} step={1} unit={vL(S)}/>
+            <NI label="Electricity" value={S.washElecKwh} onChange={v=>setS(s=>({...s,washElecKwh:v}))} step={0.01} unit="kWh"/>
+            <NI label="Labour (load + unload)" value={S.washTimeMin} onChange={v=>setS(s=>({...s,washTimeMin:v}))} step={1} unit="min"/>
+            <NI label="Plastic per cycle" value={S.washKgPerCycle} onChange={v=>setS(s=>({...s,washKgPerCycle:v}))} step={0.5} unit={wL(S)}/>
+          </Sec>
+          <Sec title="Machines">
+            <NI label="Shredder" value={S.shredderKwh} onChange={v=>setS(s=>({...s,shredderKwh:v}))} step={0.1} unit="kWh"/>
+            <NI label="Heat press" value={S.pressKwh} onChange={v=>setS(s=>({...s,pressKwh:v}))} step={0.1} unit="kWh"/>
+            <NI label="CNC + vacuum" value={S.cncKwh} onChange={v=>setS(s=>({...s,cncKwh:v}))} step={0.1} unit="kWh"/>
+          </Sec>
+          <Sec title="Processing Rates">
+            <NI label="Sorting" value={S.sortKgH} onChange={v=>setS(s=>({...s,sortKgH:v}))} step={0.5} unit={rL(S)}/>
+            <NI label="Shredding — bottle tops" value={S.shredTopsKgH} onChange={v=>setS(s=>({...s,shredTopsKgH:v}))} step={0.5} unit={rL(S)}/>
+            <NI label="Shredding — bottles" value={S.shredBotKgH} onChange={v=>setS(s=>({...s,shredBotKgH:v}))} step={0.5} unit={rL(S)}/>
+          </Sec>
+          <CustomMats S={S} onChange={setS}/>
+          <Sec title="Backup & Restore" note="Export to save or transfer your data. Import to restore.">
+            <div style={{display:"flex",gap:8}}>
+              <button onClick={exportData} style={{flex:1,padding:"9px",border:"1px solid #1880E1",background:"white",color:"#1880E1",borderRadius:7,cursor:"pointer",fontSize:13,fontWeight:600}}>↓ Export data</button>
+              <label style={{flex:1,padding:"9px",border:"1px solid #d8d0c4",background:"white",color:"#5a4f42",borderRadius:7,cursor:"pointer",fontSize:13,textAlign:"center",fontWeight:600}}>
+                ↑ Import data<input type="file" accept=".json" onChange={importData} style={{display:"none"}}/>
+              </label>
+            </div>
+          </Sec>
+        </div>
+      )}
+      {tab==="products"&&!edit&&(
+        <div>
+          <button onClick={()=>setEdit({...INIT_P,slabComponents:[mkComp()]})} style={{...pBtn,width:"100%",padding:12,fontSize:14,marginBottom:16}}>+ Add New Product</button>
+          {prods.length===0&&<div style={{textAlign:"center",padding:"48px 0",color:"#b0a090",fontSize:14,lineHeight:1.8}}>No products yet.<br/>Add your first one above.</div>}
+          {prods.map(p=>{
+            const c=calcProd(S,p);
+            const comps=p.slabComponents||[];
+            const slabSum=comps.map(c=>`${c.qty}×${slabLbl(c)}`).join(" + ");
+            const tiers=c.wholesaleTiers;
+            const key3=[tiers[0],tiers[Math.floor(tiers.length/2)],tiers[tiers.length-1]].filter(Boolean);
+            const extras=(p.extraComponents||[]).length+(p.expendables||[]).length;
+            return(
+              <div key={p.id} style={{border:"1px solid #e8dfd0",borderRadius:10,padding:14,marginBottom:10,background:"white"}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
+                  <div>
+                    <div style={{fontWeight:600,fontSize:15}}>{p.name||"Unnamed"}</div>
+                    <div style={{fontSize:12,color:"#a09080",marginTop:3}}>
+                      {slabSum} · {p.prodPerRun} unit{p.prodPerRun>1?"s":""}/run
+                      {extras>0&&<span style={{marginLeft:6,color:"#c8a84b"}}>+{extras} extras</span>}
+                    </div>
+                  </div>
+                  <div style={{textAlign:"right"}}>
+                    <div style={{fontSize:18,fontWeight:700,color:"#1880E1"}}>{fmt(c.retailPrice,S)}</div>
+                    <div style={{fontSize:11,color:"#a09080"}}>retail</div>
+                  </div>
+                </div>
+                <div style={{background:"#F9F6ED",borderRadius:7,padding:"8px 10px",marginBottom:10}}>
+                  <div style={{fontSize:10,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:0.8,marginBottom:6}}>Wholesale</div>
+                  <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:4}}>
+                    {key3.map((t,i)=>(
+                      <div key={i} style={{textAlign:"center",background:"white",borderRadius:5,padding:"5px 4px",border:"1px solid #e8dfd0"}}>
+                        <div style={{fontSize:10,color:"#a09080"}}>{t.qty}+</div>
+                        <div style={{fontSize:13,fontWeight:600}}>{fmt(t.price,S)}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{fontSize:10,color:"#b0a090",marginTop:5,textAlign:"center"}}>{tiers.length} tiers · tap Edit for full table</div>
+                </div>
+                <div style={{display:"flex",gap:6}}>
+                  <button onClick={()=>setEdit(p)} style={{...gBtn,flex:1,fontSize:12,padding:"5px 0"}}>Edit</button>
+                  <button onClick={()=>setExpo({product:p,calc:c})} style={{padding:"5px 14px",border:"1px solid #1880E1",background:"#eef4fe",borderRadius:6,cursor:"pointer",fontSize:12,color:"#1880E1",fontWeight:600}}>Export</button>
+                  <button onClick={()=>setProds(ps=>ps.filter(x=>x.id!==p.id))} style={{padding:"5px 14px",border:"1px solid #fcc",background:"#fff9f9",borderRadius:6,cursor:"pointer",fontSize:12,color:"#c44"}}>Delete</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {expo&&<ExportModal product={expo.product} calc={expo.calc} S={S} onClose={()=>setExpo(null)}/>}
+      {tab==="products"&&edit&&<ProductForm p={edit} S={S} onSave={saveProd} onCancel={()=>setEdit(null)}/>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
