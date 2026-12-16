@@ -37,7 +37,7 @@ const DEF_TIERS=[{qty:5,margin:70},{qty:10,margin:50},{qty:50,margin:46},{qty:10
 const LEAD=[1,2,3,5,7,7,7,7,7,7,7,7];
 
 const INIT_S={workers:[{id:1,name:"",rate:9},{id:2,name:"",rate:9}],taskAssignments:{sorting:[1],washing:[1],shredding:[1],pressing:[1],cnc:[1],design:[1],finishing:[1],packaging:[1]},currency:"EUR",units:"metric",elecRate:0.20,waterRate:1.50,washWaterL:15,washElecKwh:0.17,washTimeMin:5,washKgPerCycle:6,shredderKwh:1.5,pressKwh:3.0,cncKwh:1.5,sortKgH:2.5,shredTopsKgH:6,shredBotKgH:3,customMaterials:[]};
-const mkComp=()=>({id:Date.now()+Math.random(),thickness:"5mm",plasticType:"HDPE",matType:"tops",matSource:"self_collected",purchasedCostPerKg:2,collectionTimeMinPerKg:0,collectionTripCost:0,mixRatio:50,qty:1,customMm:10,customMin:35});
+const mkComp=()=>({id:Date.now()+Math.random(),thickness:"5mm",plasticType:"HDPE",matType:"tops",matSource:"self_collected",purchasedCostPerKg:2,collectionTimeMinPerKg:0,collectionTripCost:0,mixRatio:50,matOther:"",qty:1,customMm:10,customMin:35});
 const mkItem=()=>({id:Date.now()+Math.random(),name:"",cost:0});
 const INIT_P={name:"",slabComponents:[mkComp()],prodPerRun:1,cncMin:60,designMin:30,finishMinPerUnit:5,packMinPerUnit:0,packCostRetail:0,packCostWholesale:0,retailMargin:90,wholesaleTiers:DEF_TIERS,extraComponents:[],expendables:[]};
 
@@ -47,7 +47,7 @@ const fmt=(n,S)=>`${sym(S)}${Number(n).toFixed(2)}`;
 const wL=S=>S.units==="imperial"?"lb":"kg";
 const rL=S=>S.units==="imperial"?"lb/hr":"kg/hr";
 const vL=S=>S.units==="imperial"?"gal":"L";
-const getMats=S=>{const c={};(S.customMaterials||[]).forEach(m=>{c[`cm_${m.id}`]=m.name;});return{...BASE_MAT,...c};};
+const getMats=S=>{const c={};(S.customMaterials||[]).forEach(m=>{if((m.name||"").trim())c[`cm_${m.id}`]=m.name;});return{...BASE_MAT,...c,other:"Other (type your own)"};};
 const thkTxt=(mm,S)=>S&&S.units==="imperial"?`${(mm/25.4).toFixed(2)} in`:`${mm}mm`;
 const wtTxt=(g,S)=>S&&S.units==="imperial"?`${(g/453.592).toFixed(2)} lb`:`${g}g`;
 const pk=(v,S)=>S&&S.units==="imperial"?v/2.20462:v;
@@ -153,7 +153,7 @@ plasticType:"The kind of plastic you press. This is for your notes. It does not 
 customMm:"The thickness of your sheet in mm. The weight is worked out for you. Example: 12.",
 customMin:"How many minutes the press needs to melt this thickness. Example: 35 minutes.",
 source:"Where your plastic comes from. Pick Purchased if you buy it already shredded.",
-matType:"What you shred: bottle tops, bottles, or a mix. This changes the shredding cost.",
+matType:"What you shred: bottle tops, bottles, or a mix. Pick Other if it is something else, like pellets from a local recycler. This changes the shredding cost.",
 buyKg:"The price you pay for 1 kg of ready plastic flakes. Example: 2.00.",
 collTime:"How many minutes you spend collecting 1 kg of plastic. Example: 10 minutes.",
 collTrip:"What one trip to collect plastic costs, like fuel or a bus ticket. Example: 5.",
@@ -328,7 +328,7 @@ return(
 <Sec title="Custom Shredding Materials" help={H.custMats} note="Add your plastic types with shred rates — they appear in the slab material dropdown.">
 {mats.map((m,i)=>(
 <div key={m.id} style={{display:"flex",gap:8,alignItems:"center",marginBottom:8}}>
-<input value={m.name} onChange={e=>upd(i,{...m,name:e.target.value})} placeholder="e.g. PET bottles" style={{...inpSt,flex:1}}/>
+<input value={m.name} onChange={e=>upd(i,{...m,name:e.target.value})} placeholder="e.g. PLA failed 3D prints" style={{...inpSt,flex:1}}/>
 <CNum q="rate" value={m.rateKgH} min={0.1} step={0.5} blankTo={1} onChange={v=>upd(i,{...m,rateKgH:v})}
 style={{width:60,padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
 <span style={{fontSize:11,color:"#a09080"}}>{rL(S)}</span>
@@ -425,14 +425,18 @@ style={{width:70,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fon
 </div>
 </div>
 )}
-{comp.matSource!=="purchased"&&(
 <div style={{marginBottom:8}}>
 <SL t="Material type" help={H.matType}/>
 <select value={comp.matType||"tops"} onChange={e=>set("matType",e.target.value)} style={selSt}>
 {Object.entries(mats).map(([k,v])=><option key={k} value={k}>{v}</option>)}
 </select>
+{comp.matType==="other"&&(
+<div style={{marginTop:6}}>
+<input value={comp.matOther||""} onChange={e=>set("matOther",e.target.value)} placeholder="e.g. pellets from a local recycler, PLA failed 3D prints" style={inpSt}/>
+<div style={{fontSize:11,color:"#b0a090",marginTop:3}}>Type what your plastic is. If you bought it ready-shredded, choose Purchased flakes above. Otherwise it uses the bottle tops shredding speed.</div>
 </div>
 )}
+</div>
 {comp.matType==="mixed"&&comp.matSource!=="purchased"&&(
 <div style={{background:"#f5f0e8",borderRadius:6,padding:"8px 10px",marginBottom:8}}>
 <div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:"#5a4f42",marginBottom:4}}>
@@ -603,7 +607,7 @@ style={{width:"100%",padding:"8px",border:"1px dashed #d8d0c4",background:"white
 <div style={{background:"white",border:"1px solid #e8dfd0",borderRadius:10,padding:16,marginBottom:24}}>
 <div style={{fontSize:10,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:1.2,marginBottom:12}}>Cost Breakdown — Per Unit</div>
 {c.comps.map((comp,i)=>(
-<CRow key={comp.id} S={S} label={`Slab ${i+1}: ${comp.qty}× ${slabLbl(comp,S)} ${comp.plasticType||""} (${mats[comp.matType]||comp.matType})`} value={comp.costPerUnit}/>
+<CRow key={comp.id} S={S} label={`Slab ${i+1}: ${comp.qty}× ${slabLbl(comp,S)} ${comp.plasticType||""} (${comp.matType==="other"?(comp.matOther||"Other"):(mats[comp.matType]||comp.matType)})`} value={comp.costPerUnit}/>
 ))}
 {c.comps.length>1&&<CRow label="Total plastic" value={c.slabTotal} bold S={S}/>}
 <CRow label="CNC (labour + elec)" value={c.cncU} S={S}/>
@@ -661,6 +665,7 @@ style={{width:"100%",padding:"8px",border:"1px dashed #d8d0c4",background:"white
 <WSTiers tiers={f.wholesaleTiers} baseW={c.baseW} onChange={t=>set("wholesaleTiers",t)} S={S}/>
 <button onClick={()=>set("wholesaleTiers",DEF_TIERS)} style={{marginTop:10,background:"none",border:"none",fontSize:12,color:"#b0a090",cursor:"pointer",padding:0,textDecoration:"underline"}}>Reset to defaults</button>
 </Sec>
+<button onClick={()=>onSave(f)} style={{...pBtn,width:"100%",padding:12,fontSize:14,marginTop:4}}>Save</button>
 </div>
 );
 }
@@ -742,7 +747,7 @@ style={{width:"100%",padding:"7px 8px",border:"1px solid #d8d0c4",borderRadius:5
 <Sec title="Electricity"><NI label="Rate" help={H.elec} req value={S.elecRate} onChange={v=>setS(s=>({...s,elecRate:v}))} step={0.001} unit={`${sym(S)}/kWh`}/></Sec>
 <Sec title="Water"><NI label="Rate" q="waterRate" help={H.water} req value={S.waterRate} onChange={v=>setS(s=>({...s,waterRate:v}))} step={0.01} unit={S.units==="imperial"?`${sym(S)}/1000 gal`:`${sym(S)}/m³`}/></Sec>
 <Sec title="Washing Machine (per cycle)">
-<NI label="Water" q="vol" help={H.washWater} req value={S.washWaterL} onChange={v=>setS(s=>({...s,washWaterL:v}))} step={1} unit={vL(S)}/>
+<NI label="Water" q="vol" help={H.washWater} note="Check your washing machine's manual. It usually says how much water it uses per wash." req value={S.washWaterL} onChange={v=>setS(s=>({...s,washWaterL:v}))} step={1} unit={vL(S)}/>
 <NI label="Electricity" help={H.washElec} req value={S.washElecKwh} onChange={v=>setS(s=>({...s,washElecKwh:v}))} step={0.01} unit="kWh"/>
 <NI label="Labour (load + unload)" help={H.washTime} req value={S.washTimeMin} onChange={v=>setS(s=>({...s,washTimeMin:v}))} step={1} unit="min"/>
 <NI label="Plastic per cycle" q="mass" help={H.washKg} req="pos" value={S.washKgPerCycle} onChange={v=>setS(s=>({...s,washKgPerCycle:v}))} step={0.5} unit={wL(S)}/>
