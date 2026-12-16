@@ -526,8 +526,16 @@ style={{width:44,padding:"3px 6px",border:"1px solid #d8d0c4",borderRadius:4,fon
 // ── Export Modal ───────────────────────────────────────────
 function ExportModal({product,calc,S,onClose}){
 const[copied,setCopied]=useState(false);
-const[note,setNote]=useState("All prices are exclusive of tax. Prices exclude shipping and any import fees or duties. Prices may vary based on design complexity. Contact us for a quote.");
-const lines=[`${product.name||"Product"} — Wholesale Price List`,"",...calc.wholesaleTiers.map((t,i)=>{const days=(LEAD[i]||7)===1?"1 day":`${LEAD[i]||7} days`;return`${t.qty}+ (Lead time from ${days}; price per single piece) = ${fmt(t.price,S)}`;}),"",note];
+const[note,setNote]=useState(null);
+const[taxOn,setTaxOn]=useState(false);
+const[taxName,setTaxName]=useState("");
+const[taxRate,setTaxRate]=useState("");
+const rate=blank(taxRate)?0:Number(taxRate);
+const mult=taxOn&&rate>0?1+rate/100:1;
+const tName=(taxName||"").trim()||"tax";
+const defNote=taxOn&&rate>0?`All prices include ${tName} at ${rate}%. Prices exclude shipping and any import fees or duties. Prices may vary based on design complexity. Contact us for a quote.`:"All prices are exclusive of tax. Prices exclude shipping and any import fees or duties. Prices may vary based on design complexity. Contact us for a quote.";
+const noteText=note===null?defNote:note;
+const lines=[`${product.name||"Product"} — Wholesale Price List`,"",...calc.wholesaleTiers.map((t,i)=>{const days=(LEAD[i]||7)===1?"1 day":`${LEAD[i]||7} days`;return`${t.qty}+ (Lead time from ${days}; price per single piece) = ${fmt(t.price*mult,S)}`;}),"",noteText];
 const text=lines.join("\n");
 const copy=()=>navigator.clipboard.writeText(text).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000);});
 return(
@@ -537,9 +545,26 @@ return(
 <div style={{fontSize:14,fontWeight:700}}>Client Price List</div>
 <button onClick={onClose} style={{background:"none",border:"none",fontSize:20,color:"#a09080",cursor:"pointer"}}>✕</button>
 </div>
+<div style={{marginBottom:14,padding:"10px 12px",border:"1px solid #e8dfd0",borderRadius:8,background:"#fafaf5"}}>
+<label style={{display:"flex",alignItems:"center",gap:8,fontSize:13,color:"#5a4f42",cursor:"pointer"}}>
+<input type="checkbox" checked={taxOn} onChange={e=>setTaxOn(e.target.checked)} style={{width:16,height:16,accentColor:"#1880E1",cursor:"pointer"}}/>
+<span>Add sales tax to the prices</span>
+</label>
+{taxOn&&(
+<div style={{marginTop:10}}>
+<div style={{display:"flex",gap:8,alignItems:"center"}}>
+<input value={taxName} onChange={e=>setTaxName(e.target.value)} placeholder="Tax name, e.g. VAT" style={{...inpSt,flex:1}}/>
+<NumIn value={taxRate} min={0} step={0.5} onChange={v=>setTaxRate(v)} invalid={blank(taxRate)} placeholder="Rate" style={{width:70,padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
+<span style={{fontSize:12,color:"#a09080"}}>%</span>
+</div>
+<div style={{fontSize:11,color:blank(taxRate)?"#d92d2d":"#b0a090",marginTop:6}}>{blank(taxRate)?"Type your tax rate to add it to the prices.":"Prices below now include "+tName+" at "+rate+"%."}</div>
+</div>
+)}
+{!taxOn&&<div style={{fontSize:11,color:"#b0a090",marginTop:6}}>Tick this if your prices should include VAT, GST, sales tax or similar. You type the name and rate for your country.</div>}
+</div>
 <div style={{marginBottom:12}}>
 <div style={{fontSize:10,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:1,marginBottom:4}}>Note for client (editable)</div>
-<textarea value={note} onChange={e=>setNote(e.target.value)} rows={3}
+<textarea value={noteText} onChange={e=>setNote(e.target.value)} rows={3}
 style={{width:"100%",padding:"8px 10px",border:"1px solid #d8d0c4",borderRadius:6,fontSize:12,resize:"vertical",background:"#F9F6ED",boxSizing:"border-box"}}/>
 </div>
 <div style={{fontSize:11,color:"#a09080",marginBottom:10}}>Margins are hidden.</div>
