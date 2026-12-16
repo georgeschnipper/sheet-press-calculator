@@ -20,6 +20,8 @@ input[type=range]{accent-color:#1880E1;width:100%}
 <script type="text/babel">
 const{useState,useEffect,useRef}=React;
 const ErrCtx=React.createContext(false);
+const UnitCtx=React.createContext("metric");
+const UF={vol:0.264172,mass:2.20462,rate:2.20462,waterRate:3.78541,perMass:1/2.20462,len:0.0393701};
 
 /* ── CHANGE THIS PASSWORD ───────────────────────────────── */
 const APP_PASSWORD="press2024";
@@ -46,7 +48,10 @@ const wL=S=>S.units==="imperial"?"lb":"kg";
 const rL=S=>S.units==="imperial"?"lb/hr":"kg/hr";
 const vL=S=>S.units==="imperial"?"gal":"L";
 const getMats=S=>{const c={};(S.customMaterials||[]).forEach(m=>{c[`cm_${m.id}`]=m.name;});return{...BASE_MAT,...c};};
-const slabLbl=c=>c.thickness==="custom"?`${c.customMm||"?"}mm`:c.thickness;
+const thkTxt=(mm,S)=>S&&S.units==="imperial"?`${(mm/25.4).toFixed(2)} in`:`${mm}mm`;
+const wtTxt=(g,S)=>S&&S.units==="imperial"?`${(g/453.592).toFixed(2)} lb`:`${g}g`;
+const pk=(v,S)=>S&&S.units==="imperial"?v/2.20462:v;
+const slabLbl=(c,S)=>c.thickness==="custom"?(c.customMm?thkTxt(c.customMm,S):"?mm"):thkTxt(parseFloat(c.thickness),S);
 const resolveSpec=c=>{if(c.thickness==="custom"){const mm=Math.max(1,c.customMm||10);return{g:calcWt(mm),min:c.customMin||35};}return SLABS[c.thickness]||SLABS["5mm"];};
 
 // calculations
@@ -157,7 +162,22 @@ retail:"The extra money you add on top of your cost, so you make a profit. 100% 
 tiers:"Big orders get a lower margin, so each item costs less. Example: 5 or more items at 70%, 1000 or more at 26%. You can change every number."
 };
 
+const HI={
+[H.water]:"How much you pay for 1,000 gallons of water. Look at your water bill. Example: 6.00.",
+[H.washWater]:"How much water one wash uses. Example: 4 gallons is about one bucket.",
+[H.washKg]:"How much plastic you put in the machine at one time. Example: 13 lb fills the machine.",
+[H.sort]:"How much plastic one person can sort by colour and type in one hour. Example: 5 lb per hour.",
+[H.shredTops]:"How much bottle top plastic your shredder can shred in one hour. Example: 13 lb per hour.",
+[H.shredBot]:"How much bottle plastic your shredder can shred in one hour. Bottles are bulky, so this number is usually smaller than for tops. Example: 6.5 lb per hour.",
+[H.buyKg]:"The price you pay for 1 lb of ready plastic flakes. Example: 0.90.",
+[H.collTime]:"How many minutes you spend collecting 1 lb of plastic. Example: 4 minutes.",
+[H.customMm]:"The thickness of your sheet in inches. The weight is worked out for you. Example: 0.5.",
+[H.thickness]:"How thick the pressed plastic sheet is. Thicker sheets use more plastic. Example: 0.12 in is good for keychains."
+};
+
 function Help({text}){
+const imp=React.useContext(UnitCtx)==="imperial";
+if(imp&&HI[text])text=HI[text];
 const[open,setOpen]=useState(false);
 const ref=useRef(null);const touch=useRef(false);
 useEffect(()=>{
@@ -194,14 +214,22 @@ function NumIn({value,onChange,blankTo,invalid,style,...rest}){
 const init=v=>blank(v)?"":String(v);
 const[txt,setTxt]=useState(init(value));
 const last=useRef(value);
-useEffect(()=>{if(value!==last.current){last.current=value;setTxt(init(value));}},[value]);
-return <input type="number" {...rest} value={txt}
+const foc=useRef(false);
+useEffect(()=>{if(!foc.current&&value!==last.current){last.current=value;setTxt(init(value));}},[value]);
+return <input type="number" {...rest} value={txt} onFocus={()=>{foc.current=true;}}
 onChange={e=>{const t=e.target.value;setTxt(t);const n=parseFloat(t);const out=(t===""||Number.isNaN(n))?"":n;last.current=out;onChange(out);}}
-onBlur={()=>{if(txt===""&&blankTo!==undefined){last.current=blankTo;setTxt(String(blankTo));onChange(blankTo);}}}
+onBlur={()=>{foc.current=false;if(txt===""&&blankTo!==undefined){last.current=blankTo;setTxt(String(blankTo));onChange(blankTo);}else{last.current=value;setTxt(init(value));}}}
 style={{...style,...(invalid?{border:"1px solid #d92d2d",background:"#fff1f1"}:{})}}/>;
 }
 
-function NI({label,value,onChange,step=0.01,min=0,unit="",note,help,blankTo,req}){
+function CNum({q,value,onChange,blankTo,...p}){
+const imp=React.useContext(UnitCtx)==="imperial";
+const f=(imp&&q)?UF[q]:1;
+const dv=blank(value)?value:Number((Number(value)*f).toPrecision(f===1?6:4));
+return <NumIn {...p} value={dv} blankTo={blankTo===undefined?undefined:(f===1?blankTo:blankTo*f)} step={f===1?p.step:"any"} onChange={v=>onChange(v===""?"":(f===1?v:v/f))}/>;
+}
+
+function NI({label,value,onChange,step=0.01,min=0,unit="",note,help,blankTo,req,q}){
 const showErr=React.useContext(ErrCtx);
 const bad=!!req&&showErr&&(blank(value)||(req==="pos"&&Number(value)<=0));
 return(
@@ -211,7 +239,7 @@ return(
 <label style={{fontSize:13,color:"#5a4f42"}}>{label}</label>{help&&<Help text={help}/>}
 </div>
 <div style={{display:"flex",alignItems:"center",gap:6}}>
-<NumIn value={value} step={step} min={min} onChange={onChange} blankTo={blankTo} invalid={bad}
+<CNum q={q} value={value} step={step} min={min} onChange={onChange} blankTo={blankTo} invalid={bad}
 style={{width:80,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
 {unit&&<span style={{fontSize:11,color:"#a09080",minWidth:36}}>{unit}</span>}
 </div>
@@ -301,7 +329,7 @@ return(
 {mats.map((m,i)=>(
 <div key={m.id} style={{display:"flex",gap:8,alignItems:"center",marginBottom:8}}>
 <input value={m.name} onChange={e=>upd(i,{...m,name:e.target.value})} placeholder="e.g. PET bottles" style={{...inpSt,flex:1}}/>
-<NumIn value={m.rateKgH} min={0.1} step={0.5} blankTo={1} onChange={v=>upd(i,{...m,rateKgH:v})}
+<CNum q="rate" value={m.rateKgH} min={0.1} step={0.5} blankTo={1} onChange={v=>upd(i,{...m,rateKgH:v})}
 style={{width:60,padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
 <span style={{fontSize:11,color:"#a09080"}}>{rL(S)}</span>
 <button onClick={()=>rem(i)} style={{background:"none",border:"none",color:"#c0b0a0",cursor:"pointer",fontSize:16,padding:"0 2px"}}>✕</button>
@@ -326,7 +354,7 @@ return(
 <div>
 <SL t="Thickness" help={H.thickness}/>
 <select value={comp.thickness} onChange={e=>set("thickness",e.target.value)} style={selSt}>
-{Object.entries(SLABS).map(([t,v])=><option key={t} value={t}>{t} — {v.g}g, {v.min}min</option>)}
+{Object.entries(SLABS).map(([t,v])=><option key={t} value={t}>{thkTxt(parseFloat(t),S)} — {wtTxt(v.g,S)}, {v.min}min</option>)}
 <option value="custom">Custom…</option>
 </select>
 </div>
@@ -342,8 +370,8 @@ return(
 <div style={{fontSize:11,fontWeight:600,color:"#334",marginBottom:8}}>Custom thickness</div>
 <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:6}}>
 <div>
-<SL t="mm" help={H.customMm}/>
-<NumIn value={comp.customMm} min={1} step={1} blankTo={10} onChange={v=>set("customMm",v)}
+<SL t={S.units==="imperial"?"in":"mm"} help={H.customMm}/>
+<CNum q="len" value={comp.customMm} min={1} step={1} blankTo={10} onChange={v=>set("customMm",v)}
 style={{width:"100%",padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
 </div>
 <div>
@@ -352,7 +380,7 @@ style={{width:"100%",padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5
 style={{width:"100%",padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
 </div>
 </div>
-<div style={{fontSize:11,color:"#557",background:"white",padding:"5px 10px",borderRadius:5}}>Weight: <strong>{calcWt(comp.customMm||10)}g</strong></div>
+<div style={{fontSize:11,color:"#557",background:"white",padding:"5px 10px",borderRadius:5}}>Weight: <strong>{wtTxt(calcWt(comp.customMm||10),S)}</strong></div>
 </div>
 )}
 <div style={{marginBottom:8}}>
@@ -369,7 +397,7 @@ style={{width:"100%",padding:"6px 8px",border:"1px solid #d8d0c4",borderRadius:5
 <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
 <div style={{display:"flex",alignItems:"center"}}><label style={{fontSize:12,color:"#5a4f42"}}>Cost per {wL(S)}</label><Help text={H.buyKg}/></div>
 <div style={{display:"flex",alignItems:"center",gap:4}}>
-<NumIn value={comp.purchasedCostPerKg} min={0} step={0.1} blankTo={0} onChange={v=>set("purchasedCostPerKg",v)}
+<CNum q="perMass" value={comp.purchasedCostPerKg} min={0} step={0.1} blankTo={0} onChange={v=>set("purchasedCostPerKg",v)}
 style={{width:70,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
 <span style={{fontSize:11,color:"#a09080"}}>{sym(S)}/{wL(S)}</span>
 </div>
@@ -382,7 +410,7 @@ style={{width:70,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fon
 <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
 <div style={{display:"flex",alignItems:"center"}}><label style={{fontSize:12,color:"#5a4f42"}}>Collection time (per {wL(S)})</label><Help text={H.collTime}/></div>
 <div style={{display:"flex",alignItems:"center",gap:4}}>
-<NumIn value={comp.collectionTimeMinPerKg} min={0} step={0.5} blankTo={0} onChange={v=>set("collectionTimeMinPerKg",v)}
+<CNum q="perMass" value={comp.collectionTimeMinPerKg} min={0} step={0.5} blankTo={0} onChange={v=>set("collectionTimeMinPerKg",v)}
 style={{width:70,padding:"5px 8px",border:"1px solid #d8d0c4",borderRadius:5,fontSize:13,textAlign:"right",background:"white"}}/>
 <span style={{fontSize:11,color:"#a09080"}}>min</span>
 </div>
@@ -556,7 +584,7 @@ style={{width:"100%",padding:"8px",border:"1px dashed #d8d0c4",background:"white
 + Add another slab type
 </button>
 <div style={{fontSize:12,color:"#a09080",background:"#F9F6ED",padding:"8px 12px",borderRadius:6}}>
-{totSlabs} slab{totSlabs>1?"s":""} per run{f.slabComponents.length>1&&<span style={{marginLeft:4}}>({f.slabComponents.map(c=>`${c.qty}×${slabLbl(c)}`).join(" + ")})</span>}
+{totSlabs} slab{totSlabs>1?"s":""} per run{f.slabComponents.length>1&&<span style={{marginLeft:4}}>({f.slabComponents.map(c=>`${c.qty}×${slabLbl(c,S)}`).join(" + ")})</span>}
 {" "}→ split across {f.prodPerRun} unit{f.prodPerRun>1?"s":""}
 </div>
 </Sec>
@@ -575,7 +603,7 @@ style={{width:"100%",padding:"8px",border:"1px dashed #d8d0c4",background:"white
 <div style={{background:"white",border:"1px solid #e8dfd0",borderRadius:10,padding:16,marginBottom:24}}>
 <div style={{fontSize:10,fontWeight:700,color:"#a09080",textTransform:"uppercase",letterSpacing:1.2,marginBottom:12}}>Cost Breakdown — Per Unit</div>
 {c.comps.map((comp,i)=>(
-<CRow key={comp.id} S={S} label={`Slab ${i+1}: ${comp.qty}× ${slabLbl(comp)} ${comp.plasticType||""} (${mats[comp.matType]||comp.matType})`} value={comp.costPerUnit}/>
+<CRow key={comp.id} S={S} label={`Slab ${i+1}: ${comp.qty}× ${slabLbl(comp,S)} ${comp.plasticType||""} (${mats[comp.matType]||comp.matType})`} value={comp.costPerUnit}/>
 ))}
 {c.comps.length>1&&<CRow label="Total plastic" value={c.slabTotal} bold S={S}/>}
 <CRow label="CNC (labour + elec)" value={c.cncU} S={S}/>
@@ -608,18 +636,18 @@ style={{width:"100%",padding:"8px",border:"1px dashed #d8d0c4",background:"white
 <div style={{marginTop:10,padding:12,background:"#F9F6ED",borderRadius:8}}>
 {c.comps.map((comp,i)=>(
 <div key={comp.id} style={{marginBottom:i<c.comps.length-1?14:0}}>
-<div style={{fontSize:12,fontWeight:700,marginBottom:6,color:"#5a4f42"}}>Slab {i+1}: {comp.qty}× {slabLbl(comp)} — {comp.plasticType||"plastic"}</div>
+<div style={{fontSize:12,fontWeight:700,marginBottom:6,color:"#5a4f42"}}>Slab {i+1}: {comp.qty}× {slabLbl(comp,S)} — {comp.plasticType||"plastic"}</div>
 {comp.sc.pipe.isPurchased
-?<div style={{fontSize:12,color:"#1880E1",marginBottom:4}}>💰 Purchased at {sym(S)}{comp.purchasedCostPerKg||0}/{wL(S)} — pipeline skipped</div>
+?<div style={{fontSize:12,color:"#1880E1",marginBottom:4}}>💰 Purchased at {sym(S)}{Number(pk(comp.purchasedCostPerKg||0,S)).toFixed(2)}/{wL(S)} — pipeline skipped</div>
 :<>
-<CRow label="Sorting (per kg)" value={comp.sc.pipe.sortC} sub S={S}/>
-<CRow label="Washing (per kg)" value={comp.sc.pipe.washC} sub S={S}/>
-{comp.sc.pipe.shredC>0&&<CRow label="Shredding (per kg)" value={comp.sc.pipe.shredC} sub S={S}/>}
-{(comp.sc.pipe.collC||0)>0&&<CRow label="Collection" value={comp.sc.pipe.collC} sub S={S}/>}
-<CRow label="Pipeline total / kg" value={comp.sc.pipe.total} bold sub S={S}/>
+<CRow label={`Sorting (per ${wL(S)})`} value={pk(comp.sc.pipe.sortC,S)} sub S={S}/>
+<CRow label={`Washing (per ${wL(S)})`} value={pk(comp.sc.pipe.washC,S)} sub S={S}/>
+{comp.sc.pipe.shredC>0&&<CRow label={`Shredding (per ${wL(S)})`} value={pk(comp.sc.pipe.shredC,S)} sub S={S}/>}
+{(comp.sc.pipe.collC||0)>0&&<CRow label={`Collection (per ${wL(S)})`} value={pk(comp.sc.pipe.collC,S)} sub S={S}/>}
+<CRow label={`Pipeline total / ${wL(S)}`} value={pk(comp.sc.pipe.total,S)} bold sub S={S}/>
 </>
 }
-<CRow label={`Material (${comp.sc.spec.g}g)`} value={comp.sc.matC} sub S={S}/>
+<CRow label={`Material (${wtTxt(comp.sc.spec.g,S)})`} value={comp.sc.matC} sub S={S}/>
 <CRow label="Press labour" value={comp.sc.pressL} sub S={S}/>
 <CRow label="Press electricity" value={comp.sc.pressE} sub S={S}/>
 <CRow label={`Total × ${comp.qty} (run)`} value={comp.totalForRun} bold S={S}/>
@@ -671,6 +699,7 @@ setWarn(null);setTab(id);setEdit(null);
 if(!auth)return <PasswordGate onUnlock={()=>setAuth(true)}/>;
 
 return(
+<UnitCtx.Provider value={S.units||"metric"}>
 <ErrCtx.Provider value={showErr}>
 <div style={{maxWidth:500,margin:"0 auto",fontFamily:"'Bagoss Extended',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",padding:"20px 16px 60px",color:"#1a1a1a",background:"#F9F6ED",minHeight:"100vh"}}>
 <div style={{marginBottom:22}}>
@@ -708,15 +737,15 @@ style={{width:"100%",padding:"7px 8px",border:"1px solid #d8d0c4",borderRadius:5
 </select>
 </div>
 </div>
-<div style={{fontSize:11,color:"#b0a090",background:"white",padding:"8px 10px",borderRadius:6,border:"1px solid #e8dfd0"}}>ℹ️ Unit system changes labels only. Enter values in your chosen system.</div>
+<div style={{fontSize:11,color:"#b0a090",background:"white",padding:"8px 10px",borderRadius:6,border:"1px solid #e8dfd0"}}>ℹ️ Switching units converts your numbers for you. Your costs and prices stay the same.</div>
 </Sec>
 <Sec title="Electricity"><NI label="Rate" help={H.elec} req value={S.elecRate} onChange={v=>setS(s=>({...s,elecRate:v}))} step={0.001} unit={`${sym(S)}/kWh`}/></Sec>
-<Sec title="Water"><NI label="Rate" help={H.water} req value={S.waterRate} onChange={v=>setS(s=>({...s,waterRate:v}))} step={0.01} unit={`${sym(S)}/m³`}/></Sec>
+<Sec title="Water"><NI label="Rate" q="waterRate" help={H.water} req value={S.waterRate} onChange={v=>setS(s=>({...s,waterRate:v}))} step={0.01} unit={S.units==="imperial"?`${sym(S)}/1000 gal`:`${sym(S)}/m³`}/></Sec>
 <Sec title="Washing Machine (per cycle)">
-<NI label="Water" help={H.washWater} req value={S.washWaterL} onChange={v=>setS(s=>({...s,washWaterL:v}))} step={1} unit={vL(S)}/>
+<NI label="Water" q="vol" help={H.washWater} req value={S.washWaterL} onChange={v=>setS(s=>({...s,washWaterL:v}))} step={1} unit={vL(S)}/>
 <NI label="Electricity" help={H.washElec} req value={S.washElecKwh} onChange={v=>setS(s=>({...s,washElecKwh:v}))} step={0.01} unit="kWh"/>
 <NI label="Labour (load + unload)" help={H.washTime} req value={S.washTimeMin} onChange={v=>setS(s=>({...s,washTimeMin:v}))} step={1} unit="min"/>
-<NI label="Plastic per cycle" help={H.washKg} req="pos" value={S.washKgPerCycle} onChange={v=>setS(s=>({...s,washKgPerCycle:v}))} step={0.5} unit={wL(S)}/>
+<NI label="Plastic per cycle" q="mass" help={H.washKg} req="pos" value={S.washKgPerCycle} onChange={v=>setS(s=>({...s,washKgPerCycle:v}))} step={0.5} unit={wL(S)}/>
 </Sec>
 <Sec title="Machines">
 <NI label="Shredder" help={H.shredder} req value={S.shredderKwh} onChange={v=>setS(s=>({...s,shredderKwh:v}))} step={0.1} unit="kWh"/>
@@ -724,9 +753,9 @@ style={{width:"100%",padding:"7px 8px",border:"1px solid #d8d0c4",borderRadius:5
 <NI label="CNC + vacuum" help={H.cnc} req value={S.cncKwh} onChange={v=>setS(s=>({...s,cncKwh:v}))} step={0.1} unit="kWh"/>
 </Sec>
 <Sec title="Processing Rates">
-<NI label="Sorting" help={H.sort} req="pos" value={S.sortKgH} onChange={v=>setS(s=>({...s,sortKgH:v}))} step={0.5} unit={rL(S)}/>
-<NI label="Shredding — bottle tops" help={H.shredTops} req="pos" value={S.shredTopsKgH} onChange={v=>setS(s=>({...s,shredTopsKgH:v}))} step={0.5} unit={rL(S)}/>
-<NI label="Shredding — bottles" help={H.shredBot} req="pos" value={S.shredBotKgH} onChange={v=>setS(s=>({...s,shredBotKgH:v}))} step={0.5} unit={rL(S)}/>
+<NI label="Sorting" q="rate" help={H.sort} req="pos" value={S.sortKgH} onChange={v=>setS(s=>({...s,sortKgH:v}))} step={0.5} unit={rL(S)}/>
+<NI label="Shredding — bottle tops" q="rate" help={H.shredTops} req="pos" value={S.shredTopsKgH} onChange={v=>setS(s=>({...s,shredTopsKgH:v}))} step={0.5} unit={rL(S)}/>
+<NI label="Shredding — bottles" q="rate" help={H.shredBot} req="pos" value={S.shredBotKgH} onChange={v=>setS(s=>({...s,shredBotKgH:v}))} step={0.5} unit={rL(S)}/>
 </Sec>
 <CustomMats S={S} onChange={setS}/>
 <Sec title="Backup & Restore" help={H.backup} note="Export to save or transfer your data. Import to restore.">
@@ -746,7 +775,7 @@ style={{width:"100%",padding:"7px 8px",border:"1px solid #d8d0c4",borderRadius:5
 {prods.map(p=>{
 const c=calcProd(S,p);
 const comps=p.slabComponents||[];
-const slabSum=comps.map(c=>`${c.qty}×${slabLbl(c)}`).join(" + ");
+const slabSum=comps.map(c=>`${c.qty}×${slabLbl(c,S)}`).join(" + ");
 const tiers=c.wholesaleTiers;
 const key3=[tiers[0],tiers[Math.floor(tiers.length/2)],tiers[tiers.length-1]].filter(Boolean);
 const extras=(p.extraComponents||[]).length+(p.expendables||[]).length;
@@ -801,6 +830,7 @@ return(
 )}
 </div>
 </ErrCtx.Provider>
+</UnitCtx.Provider>
 );
 }
 
